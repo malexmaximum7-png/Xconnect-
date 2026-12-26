@@ -1,0 +1,402 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Xconnect</title>
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  body { font-family: sans-serif; background: #0b141a; color: #e9edef; height: 100vh; height: 100dvh; overflow: hidden; }
+  [hidden] { display: none !important; }
+  section { height: 100%; display: flex; flex-direction: column; }
+  header { display: flex; align-items: center; gap: 12px; padding: 14px; background: #111b21; font-size: 20px; }
+  header .grow { flex: 1; min-width: 0; }
+  .sub { font-size: 13px; color: #8696a0; }
+  input { width: 100%; min-width: 0; padding: 12px 16px; border: 0; border-radius: 24px; background: #202c33; color: inherit; font-size: 16px; }
+  button { border: 0; border-radius: 24px; padding: 12px 18px; background: #6c5ce7; color: white; font-size: 15px; }
+  button.plain { background: none; color: #a99cff; padding: 6px; }
+  form.center { padding: 24px; display: flex; flex-direction: column; gap: 12px; }
+  .note { color: #ffb4a9; }
+  #search { margin: 10px; width: calc(100% - 20px); flex: none; }
+  .list { flex: 1; min-height: 0; overflow-y: auto; }
+  .row { display: flex; gap: 12px; padding: 12px 14px; align-items: center; cursor: pointer; }
+  .avatar { width: 46px; height: 46px; border-radius: 50%; background: #6c5ce7; display: grid; place-items: center; font-size: 20px; flex: none; }
+  .mid { flex: 1; min-width: 0; }
+  .mid div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .side { text-align: right; font-size: 12px; color: #8696a0; }
+  .badge { display: inline-block; background: #6c5ce7; color: white; border-radius: 12px; padding: 2px 7px; margin-top: 4px; }
+  #messages { flex: 1; min-height: 0; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 6px; }
+  .msg { align-self: flex-start; background: #202c33; padding: 8px 10px; border-radius: 10px; max-width: 80%; overflow-wrap: anywhere; white-space: pre-wrap; }
+  .msg.mine { align-self: flex-end; background: #3b3180; }
+  .msg img { display: block; max-width: 100%; max-height: 300px; border-radius: 8px; }
+  .meta { font-size: 11px; color: #aebac1; text-align: right; margin-top: 3px; }
+  .read { color: #53bdeb; }
+  #send { display: flex; gap: 8px; padding: 8px; align-items: center; }
+  #loading { padding: 24px; }
+</style>
+</head>
+<body>
+<p id="loading">Loading Xconnect... (needs internet)</p>
+
+<section id="login" hidden>
+  <header>Xconnect</header>
+  <form class="center" id="loginForm">
+    <input id="email" type="email" placeholder="Gmail address" required>
+    <input id="password" type="password" placeholder="Password (6+ characters)" minlength="6" required>
+    <button value="in">Log in</button>
+    <button value="up">Create account</button>
+    <button class="plain" type="button" id="forgot">Forgot password?</button>
+    <p class="note"></p>
+  </form>
+</section>
+
+<section id="verify" hidden>
+  <header>Check your Gmail</header>
+  <form class="center" id="verifyForm">
+    <p>We sent a link to <b id="sentTo"></b>. Tap it, then come back here. Check Spam too.</p>
+    <button>I have verified</button>
+    <button type="button" id="resend">Send link again</button>
+    <button type="button" class="plain out">Use another account</button>
+    <p class="note"></p>
+  </form>
+</section>
+
+<section id="setup" hidden>
+  <header>Your name</header>
+  <form class="center" id="nameForm">
+    <input id="name" placeholder="Name people will see" maxlength="30" required>
+    <button>Continue</button>
+    <p class="note"></p>
+  </form>
+</section>
+
+<section id="home" hidden>
+  <header><span class="grow">Xconnect<div class="sub" id="me"></div></span>
+    <button class="plain" id="rename">Edit name</button>
+    <button class="plain out">Log out</button></header>
+  <input id="search" placeholder="Search people">
+  <div class="list" id="people"></div>
+</section>
+
+<section id="chat" hidden>
+  <header><button class="plain" id="back">←</button>
+    <span class="grow"><span id="peerName"></span><div class="sub" id="peerStatus"></div></span></header>
+  <div id="messages"></div>
+  <form id="send">
+    <button type="button" class="plain" id="attach" aria-label="Send photo">📎</button>
+    <input type="file" id="file" accept="image/*" hidden>
+    <input id="text" placeholder="Message" autocomplete="off" maxlength="2000">
+    <button>Send</button>
+  </form>
+</section>
+
+<script type="module">
+import { initializeApp } from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-app.js';
+import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, sendEmailVerification,
+  sendPasswordResetEmail, signOut, onAuthStateChanged } from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-auth.js';
+import { getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc, collection, query, where, orderBy, limitToLast,
+  onSnapshot, writeBatch, serverTimestamp, increment } from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-firestore.js';
+
+const app = initializeApp({
+  apiKey: "AIzaSyChDpXM6rPcR6t2nKqhzl08PD6fjDRYjNw",
+  authDomain: "xconnect-d733d.firebaseapp.com",
+  projectId: "xconnect-d733d",
+  storageBucket: "xconnect-d733d.firebasestorage.app",
+  messagingSenderId: "949978303467",
+  appId: "1:949978303467:web:270ad9b94722b77e9667ae"
+});
+const auth = getAuth(app);
+const db = getFirestore(app);
+
+const $ = (id) => document.getElementById(id);
+let me = null, myName = '', people = [], chats = {}, peer = null;
+let stops = [], stopChat = null, timer = null;
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+function show(id) {
+  $('loading').hidden = true;
+  document.querySelectorAll('section').forEach((s) => s.hidden = s.id !== id);
+}
+function note(formId, text) { $(formId).querySelector('.note').textContent = text; }
+function friendly(err) {
+  const known = {
+    'auth/invalid-credential': 'Wrong email or password.',
+    'auth/email-already-in-use': 'That email already has an account. Tap Log in.',
+    'auth/network-request-failed': 'No internet connection.',
+    'auth/too-many-requests': 'Too many tries. Wait a few minutes.',
+    'permission-denied': 'Database rules are not published yet.'
+  };
+  return known[err.code] || err.code || err.message;
+}
+const toDate = (t) => t ? t.toDate() : null;
+const clock = (d) => d ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+const stamp = (d) => !d ? '' : d.toDateString() === new Date().toDateString() ? clock(d) : d.toLocaleDateString();
+const chatId = (other) => [me.uid, other].sort().join('_');
+
+/* ---------- login and verification ---------- */
+$('loginForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const email = $('email').value.trim(), pass = $('password').value;
+  note('loginForm', 'Please wait...');
+  try {
+    if (e.submitter && e.submitter.value === 'up') {
+      const { user } = await createUserWithEmailAndPassword(auth, email, pass);
+      await sendEmailVerification(user);
+    } else {
+      await signInWithEmailAndPassword(auth, email, pass);
+    }
+    $('password').value = '';
+    note('loginForm', '');
+  } catch (err) { note('loginForm', friendly(err)); }
+});
+
+$('forgot').onclick = async () => {
+  const email = $('email').value.trim();
+  if (!email) return note('loginForm', 'Type your email first.');
+  try {
+    await sendPasswordResetEmail(auth, email);
+    note('loginForm', 'If that account exists, a reset link has been sent.');
+  } catch (err) { note('loginForm', friendly(err)); }
+};
+
+$('verifyForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  try {
+    await me.reload();
+    if (!me.emailVerified) return note('verifyForm', 'Not verified yet. Tap the link in your Gmail.');
+    await me.getIdToken(true);
+    await enter();
+  } catch (err) { note('verifyForm', friendly(err)); }
+});
+
+$('resend').onclick = async () => {
+  try { await sendEmailVerification(me); note('verifyForm', 'Sent.'); }
+  catch (err) { note('verifyForm', friendly(err)); }
+};
+
+document.querySelectorAll('.out').forEach((b) => b.onclick = async () => {
+  if (stops.length) await beat(true);
+  signOut(auth);
+});
+
+onAuthStateChanged(auth, async (user) => {
+  cleanup();
+  me = user;
+  if (!user) return show('login');
+  if (!user.emailVerified) { $('sentTo').textContent = user.email; return show('verify'); }
+  await enter();
+});
+
+function cleanup() {
+  stops.forEach((stop) => stop());
+  stops = [];
+  if (stopChat) stopChat();
+  stopChat = null;
+  clearInterval(timer);
+  people = []; chats = {}; peer = null; myName = '';
+  $('people').textContent = '';
+  $('messages').textContent = '';
+}
+
+async function enter() {
+  try {
+    const mine = await getDoc(doc(db, 'users', me.uid));
+    if (!mine.exists()) return show('setup');
+    myName = mine.data().name;
+    start();
+  } catch (err) {
+    show('setup');
+    note('nameForm', friendly(err));
+  }
+}
+
+$('nameForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const name = $('name').value.trim();
+  if (!name) return;
+  note('nameForm', 'Saving...');
+  try {
+    await setDoc(doc(db, 'users', me.uid), { name, lastSeen: serverTimestamp() });
+    myName = name;
+    note('nameForm', '');
+    start();
+  } catch (err) { note('nameForm', friendly(err)); }
+});
+
+$('rename').onclick = () => { $('name').value = myName; show('setup'); };
+
+/* ---------- chat list ---------- */
+const beat = (away) => updateDoc(doc(db, 'users', me.uid),
+  { lastSeen: away ? new Date(Date.now() - 120000) : serverTimestamp() }).catch(() => {});
+
+function start() {
+  $('me').textContent = myName;
+  show('home');
+  if (stops.length) return;
+  stops.push(onSnapshot(collection(db, 'users'), (snap) => {
+    people = snap.docs.filter((d) => d.id !== me.uid)
+      .map((d) => ({ id: d.id, ...d.data({ serverTimestamps: 'estimate' }) }));
+    drawPeople();
+    drawStatus();
+  }, (err) => alert(friendly(err))));
+  stops.push(onSnapshot(query(collection(db, 'chats'), where('members', 'array-contains', me.uid)), (snap) => {
+    chats = {};
+    snap.forEach((d) => chats[d.id] = d.data({ serverTimestamps: 'estimate' }));
+    drawPeople();
+  }, (err) => alert(friendly(err))));
+  beat();
+  timer = setInterval(() => { if (!document.hidden) beat(); drawStatus(); }, 30000);
+}
+
+function drawPeople() {
+  const word = $('search').value.trim().toLowerCase();
+  const time = (p) => toDate(chats[chatId(p.id)]?.lastAt)?.getTime() || 0;
+  const list = people.filter((p) => p.name.toLowerCase().includes(word))
+    .sort((a, b) => time(b) - time(a) || a.name.localeCompare(b.name));
+  $('people').textContent = '';
+  if (!list.length) $('people').append(el('p', 'row sub', word ? 'No one found.' : 'No one else has joined yet.'));
+  list.forEach((p) => {
+    const c = chats[chatId(p.id)];
+    const row = el('div', 'row'), mid = el('div', 'mid'), side = el('div', 'side');
+    mid.append(el('div', '', p.name), el('div', 'sub', c ? c.last : 'Tap to say hello'));
+    side.append(el('div', '', stamp(toDate(c?.lastAt))));
+    const unread = c?.unread?.[me.uid];
+    if (unread) side.append(el('span', 'badge', unread));
+    row.append(el('div', 'avatar', [...p.name][0].toUpperCase()), mid, side);
+    row.onclick = () => openChat(p);
+    $('people').append(row);
+  });
+}
+$('search').oninput = drawPeople;
+
+function drawStatus() {
+  if (!peer) return;
+  const p = people.find((x) => x.id === peer.id) || peer;
+  const seen = toDate(p.lastSeen);
+  $('peerName').textContent = p.name;
+  $('peerStatus').textContent = !seen ? '' : Date.now() - seen < 70000 ? 'online' : 'last seen ' + stamp(seen);
+}
+
+/* ---------- one chat ---------- */
+function openChat(p) {
+  peer = p;
+  const id = chatId(p.id);
+  $('messages').textContent = '';
+  show('chat');
+  history.pushState({ chat: true }, '');
+  drawStatus();
+  let latest = [];
+  const q = query(collection(db, 'chats', id, 'messages'), orderBy('at'), limitToLast(50));
+  const draw = () => {
+    const box = $('messages');
+    box.textContent = '';
+    latest.forEach((d) => {
+      const m = d.data({ serverTimestamps: 'estimate' });
+      const mine = m.from === me.uid;
+      const bubble = el('div', mine ? 'msg mine' : 'msg');
+      if (m.img && m.img.startsWith('data:image/')) {
+        const img = el('img');
+        img.onload = () => box.scrollTop = box.scrollHeight;
+        img.src = m.img;
+        bubble.append(img);
+      }
+      if (m.text) bubble.append(el('div', '', m.text));
+      const meta = el('div', 'meta', clock(toDate(m.at)) + ' ');
+      if (mine) meta.append(el('span', m.read ? 'read' : '', d.metadata.hasPendingWrites ? '🕓' : m.read ? '✓✓' : '✓'));
+      bubble.append(meta);
+      if (mine) bubble.oncontextmenu = (e) => {
+        e.preventDefault();
+        if (confirm('Delete this message for everyone?')) remove(id, d.id, d === latest[latest.length - 1]);
+      };
+      box.append(bubble);
+    });
+    box.scrollTop = box.scrollHeight;
+  };
+  const markRead = () => {
+    if (document.hidden || !peer) return;
+    const fresh = latest.filter((d) => d.data().from !== me.uid && !d.data().read);
+    fresh.forEach((d) => updateDoc(d.ref, { read: true }).catch(() => {}));
+    if (chats[id]?.unread?.[me.uid] || fresh.length)
+      updateDoc(doc(db, 'chats', id), { ['unread.' + me.uid]: 0 }).catch(() => {});
+  };
+  const stopSnap = onSnapshot(q, { includeMetadataChanges: true }, (snap) => {
+    latest = snap.docs;
+    draw();
+    markRead();
+  }, (err) => alert(friendly(err)));
+  document.addEventListener('visibilitychange', markRead);
+  stopChat = () => { stopSnap(); document.removeEventListener('visibilitychange', markRead); };
+}
+
+function closeChat() {
+  if (stopChat) stopChat();
+  stopChat = null;
+  peer = null;
+  show('home');
+  drawPeople();
+}
+$('back').onclick = () => history.back();
+window.addEventListener('popstate', () => { if (peer) closeChat(); });
+document.addEventListener('visibilitychange', () => { if (stops.length) beat(document.hidden); });
+
+async function send(text, img) {
+  const id = chatId(peer.id), other = peer.id;
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'chats', id), {
+    members: id.split('_'),
+    last: img ? '📷 Photo' : text.slice(0, 80),
+    lastAt: serverTimestamp(),
+    unread: { [other]: increment(1) }
+  }, { merge: true });
+  batch.set(doc(collection(db, 'chats', id, 'messages')),
+    { from: me.uid, text, img, at: serverTimestamp(), read: false });
+  try { await batch.commit(); }
+  catch (err) { alert('Not sent: ' + friendly(err)); }
+}
+
+async function remove(id, messageId, wasLast) {
+  try {
+    await deleteDoc(doc(db, 'chats', id, 'messages', messageId));
+    if (wasLast) await updateDoc(doc(db, 'chats', id), { last: 'Message deleted' });
+  } catch (err) { alert(friendly(err)); }
+}
+
+$('send').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const text = $('text').value.trim();
+  if (!text || !peer) return;
+  $('text').value = '';
+  send(text, '');
+});
+
+/* ---------- photos (shrunk so they fit in the free database) ---------- */
+$('attach').onclick = () => $('file').click();
+$('file').onchange = () => {
+  const file = $('file').files[0];
+  $('file').value = '';
+  if (!file || !peer) return;
+  const target = peer.id;
+  const url = URL.createObjectURL(file);
+  const img = new Image();
+  img.onload = () => {
+    const scale = Math.min(1, 900 / Math.max(img.width, img.height));
+    const canvas = el('canvas');
+    canvas.width = Math.round(img.width * scale);
+    canvas.height = Math.round(img.height * scale);
+    canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+    URL.revokeObjectURL(url);
+    const data = canvas.toDataURL('image/jpeg', 0.7);
+    if (data.length > 700000) return alert('That photo is too big.');
+    if (peer && peer.id === target) send('', data);
+  };
+  img.onerror = () => alert('Could not open that photo.');
+  img.src = url;
+};
+</script>
+</body>
+</html>
